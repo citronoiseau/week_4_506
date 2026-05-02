@@ -1,0 +1,36 @@
+# trace.txt — interleaved server instrumentation + harness (npm run trace)
+# Generated: 2026-05-02T05:01:31.672Z
+# Server: INSTRUMENT_DRAFT_HTTP=1 SAVE_COMMIT_DELAY_MS=300 PORT=44265
+# Each line: ISO time [server|harness] … — compare timestamps: EXIT /publish before EXIT /draft (draft B) shows the race.
+
+2026-05-02T05:01:31.812Z [server] Draft editor running on http://localhost:44265
+2026-05-02T05:01:31.815Z [server] SAVE_COMMIT_DELAY_MS = 300
+2026-05-02T05:01:31.815Z [server] INSTRUMENT_DRAFT_HTTP — ENTRY/EXIT logs enabled for /draft and /publish
+2026-05-02T05:01:31.846Z [harness] [t=     0.162ms] BASE_URL=http://127.0.0.1:44265
+2026-05-02T05:01:31.847Z [harness] [t=     5.193ms] Tip: match server SAVE_COMMIT_DELAY_MS (e.g. 300) so publish fires before B commits when delay is small.
+2026-05-02T05:01:31.847Z [harness] [t=     0.001ms] --- scenario start ---
+2026-05-02T05:01:31.848Z [harness] [t=     0.041ms] parameters: delayBeforePublishMs=0 (set SAVE_COMMIT_DELAY_MS on server so commit finishes after this window to surface the bug)
+2026-05-02T05:01:31.848Z [harness] [t=     0.192ms] POST /reset → sent
+2026-05-02T05:01:31.913Z [harness] [t=    64.542ms] POST /reset ← completed in 64.300ms status=200 body={"ok":true}
+2026-05-02T05:01:31.913Z [harness] [t=    64.661ms] POST /draft (draft A) → sent
+2026-05-02T05:01:31.933Z [server] [instrument] 2026-05-02T05:01:31.933Z {"phase":"ENTRY","method":"POST","route":"/draft","payload":{"content":"draft A"},"commitDelayMs":300,"currentDraft":"","latestSubmittedDraft":"draft A","publishedDraft":""}
+2026-05-02T05:01:32.234Z [server] [instrument] 2026-05-02T05:01:32.233Z {"phase":"EXIT","method":"POST","route":"/draft","payload":{"content":"draft A"},"responseBody":{"ok":true,"saved":"draft A"},"currentDraft":"draft A","latestSubmittedDraft":"draft A","publishedDraft":""}
+2026-05-02T05:01:32.236Z [harness] [t=   389.245ms] POST /draft (draft A) ← completed in 324.555ms status=200 body={"ok":true,"saved":"draft A"}
+2026-05-02T05:01:32.237Z [harness] [t=   389.488ms] POST /draft (draft B) → sent (not awaiting yet)
+2026-05-02T05:01:32.238Z [harness] [t=   390.422ms] POST /publish → sent
+2026-05-02T05:01:32.242Z [server] [instrument] 2026-05-02T05:01:32.241Z {"phase":"ENTRY","method":"POST","route":"/draft","payload":{"content":"draft B"},"commitDelayMs":300,"currentDraft":"draft A","latestSubmittedDraft":"draft B","publishedDraft":""}
+2026-05-02T05:01:32.244Z [server] [instrument] 2026-05-02T05:01:32.244Z {"phase":"ENTRY","method":"POST","route":"/publish","payload":{},"currentDraft":"draft A","latestSubmittedDraft":"draft B","publishedDraft":""}
+2026-05-02T05:01:32.245Z [server] [instrument] 2026-05-02T05:01:32.244Z {"phase":"EXIT","method":"POST","route":"/publish","payload":{},"responseBody":{"ok":true,"published":"draft B"},"currentDraft":"draft A","latestSubmittedDraft":"draft B","publishedDraft":"draft B"}
+2026-05-02T05:01:32.246Z [harness] [t=   398.636ms] POST /publish ← HTTP response completed at epochMs=1777698092246 wallClock (relative 8.146ms) status=200 body={"ok":true,"published":"draft B"}
+2026-05-02T05:01:32.542Z [server] [instrument] 2026-05-02T05:01:32.542Z {"phase":"EXIT","method":"POST","route":"/draft","payload":{"content":"draft B"},"responseBody":{"ok":true,"saved":"draft B"},"currentDraft":"draft B","latestSubmittedDraft":"draft B","publishedDraft":"draft B"}
+2026-05-02T05:01:32.544Z [harness] [t=   697.169ms] POST /draft (draft B) ← HTTP response completed at epochMs=1777698092544 wallClock (relative 307.638ms) status=200 body={"ok":true,"saved":"draft B"}
+2026-05-02T05:01:32.545Z [harness] [t=   697.379ms] --- ordering summary ---
+2026-05-02T05:01:32.545Z [harness] [t=   697.412ms] publish saw published="draft B" | draft B eventually saved="draft B"
+2026-05-02T05:01:32.545Z [harness] [t=   697.427ms] --- trace reader summary (for trace.txt) ---
+2026-05-02T05:01:32.545Z [harness] [t=   697.510ms] Publish /publish HTTP response completed BEFORE /draft (draft B) HTTP response completed: YES
+2026-05-02T05:01:32.545Z [harness] [t=   697.538ms] Publish responded before draft-B HTTP completed, but published text is still draft B — server uses latest submitted save intent, not only committed storage.
+2026-05-02T05:01:32.545Z [harness] [t=   697.556ms] publish matched draft B (correct latest draft regardless of HTTP completion order).
+2026-05-02T05:01:32.545Z [harness] [t=   697.764ms] --- scenario end ---
+2026-05-02T05:01:32.545Z [harness] 
+
+2026-05-02T05:01:32.655Z [capture-trace] done (harness exit 0)
