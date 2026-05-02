@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node app/server.js",
     "test": "node --test",
-    "harness": "node harness/race-harness.js"
+    "harness": "node harness/race-harness.js",
+    "trace": "node harness/capture-trace.js"
   },
   "dependencies": {
     "express": "^4.21.0"

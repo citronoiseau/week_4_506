@@ -11,7 +11,8 @@
  *   DELAY_BEFORE_PUBLISH_MS=150 node harness/race-harness.js
  *   node harness/race-harness.js --delays 0,50,100,400
  *
- * Save output to trace.txt when you need a fixed artifact (assignment note).
+ * Capture interleaved server + client trace:
+ *   npm run trace   → writes repo-root trace.txt (starts instrumented app + this harness)
  */
 
 const { performance } = require('node:perf_hooks');
@@ -115,6 +116,9 @@ async function runRaceScenario(options) {
   let publishResult = null;
   /** @type {{ body: unknown, status: number } | null} */
   let saveBResult = null;
+  /** Wall-clock ms when each HTTP response finished (for trace.txt ordering). */
+  let saveBCompletedWallMs = null;
+  let publishCompletedWallMs = null;
 
   const saveBPromise = (async () => {
     const res = await fetch(`${BASE_URL}/draft`, {
@@ -130,8 +134,9 @@ async function runRaceScenario(options) {
       parsed = text;
     }
     saveBResult = { body: parsed, status: res.status };
+    saveBCompletedWallMs = Date.now();
     log(
-      `${saveBLabel} ← completed in ${(performance.now() - saveBStart).toFixed(3)}ms status=${res.status} body=${JSON.stringify(parsed)}`,
+      `${saveBLabel} ← HTTP response completed at epochMs=${saveBCompletedWallMs} wallClock (relative ${(performance.now() - saveBStart).toFixed(3)}ms) status=${res.status} body=${JSON.stringify(parsed)}`,
     );
     return saveBResult;
   })();
@@ -155,8 +160,9 @@ async function runRaceScenario(options) {
       parsed = text;
     }
     publishResult = { body: parsed, status: res.status };
+    publishCompletedWallMs = Date.now();
     log(
-      `${publishLabel} ← completed in ${(performance.now() - publishStart).toFixed(3)}ms status=${res.status} body=${JSON.stringify(parsed)}`,
+      `${publishLabel} ← HTTP response completed at epochMs=${publishCompletedWallMs} wallClock (relative ${(performance.now() - publishStart).toFixed(3)}ms) status=${res.status} body=${JSON.stringify(parsed)}`,
     );
     return publishResult;
   })();
@@ -173,16 +179,39 @@ async function runRaceScenario(options) {
   const savedB =
     saveBBody && typeof saveBBody === 'object' ? saveBBody.saved : undefined;
 
+  const publishResponseBeforeSaveB =
+    publishCompletedWallMs != null &&
+    saveBCompletedWallMs != null &&
+    publishCompletedWallMs < saveBCompletedWallMs;
+
   log('--- ordering summary ---');
   log(
     `publish saw published="${published}" | draft B eventually saved="${savedB}"`,
   );
+  log('--- trace reader summary (for trace.txt) ---');
+  log(
+    `Publish /publish HTTP response completed BEFORE /draft (draft B) HTTP response completed: ${publishResponseBeforeSaveB ? 'YES' : 'NO'}`,
+  );
+  if (publishResponseBeforeSaveB && published === 'draft B') {
+    log(
+      'Publish responded before draft-B HTTP completed, but published text is still draft B — server uses latest submitted save intent, not only committed storage.',
+    );
+  } else if (publishResponseBeforeSaveB) {
+    log(
+      'Publish ran while draft B was still in flight; if published is not draft B, the handler read stale committed state instead of latest save intent.',
+    );
+  }
+  if (published === 'draft A' && savedB === 'draft B') {
+    log(
+      'Confirmed stale publish: published string is draft A (previous commit) while draft B save eventually succeeded.',
+    );
+  }
   if (published !== 'draft B') {
     log(
       '★ mismatch: publish did not pick up in-flight draft B (race / stale read)',
     );
   } else {
-    log('publish matched draft B (no stale read for this timing).');
+    log('publish matched draft B (correct latest draft regardless of HTTP completion order).');
   }
   log('--- scenario end ---\n');
 }
