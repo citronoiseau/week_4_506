@@ -13,12 +13,15 @@ app.use(express.static(path.join(__dirname, 'static')));
 // ---------------------------------------------------------------------------
 // In-memory storage
 // ---------------------------------------------------------------------------
-// `currentDraft` is the most recent saved draft.
+// `currentDraft` is the last draft committed after SAVE_COMMIT_DELAY_MS (simulated storage).
+// `latestSubmittedDraft` is updated synchronously on each valid POST /draft — the client's
+// latest save intent, including while a commit is still pending — so /publish never reads stale intent.
 // `publishedDraft` is what /publish has marked as live.
 //
 // In a real app these would live in a database. For this assignment, in-memory
 // is fine — the bug is in the timing, not the storage.
 let currentDraft = '';
+let latestSubmittedDraft = '';
 let publishedDraft = '';
 
 // SAVE_COMMIT_DELAY_MS controls how long a /draft request takes to commit.
@@ -28,6 +31,43 @@ let publishedDraft = '';
 // Set to 200ms by default to make the race condition reliably reproducible.
 // Tests may override this via environment variable.
 const SAVE_COMMIT_DELAY_MS = parseInt(process.env.SAVE_COMMIT_DELAY_MS || '200', 10);
+
+// Code-under-test instrumentation: ENTRY/EXIT logs for POST /draft and /publish.
+// Off by default; enable when debugging ordering (e.g. INSTRUMENT_DRAFT_HTTP=1 npm start).
+const INSTRUMENT_DRAFT_HTTP =
+  process.env.INSTRUMENT_DRAFT_HTTP === '1' ||
+  process.env.INSTRUMENT_DRAFT_HTTP === 'true';
+
+// ---------------------------------------------------------------------------
+// Request instrumentation (harness triggers behavior; logs observe ordering)
+// ---------------------------------------------------------------------------
+
+function instrumentTimestamp() {
+  return new Date().toISOString();
+}
+
+/**
+ * @param {'ENTRY' | 'EXIT'} phase
+ * @param {string} route
+ * @param {unknown} payload — request body (shape logged as-is)
+ * @param {Record<string, unknown>} [extra] — e.g. httpStatus, commitDelayMs, note
+ */
+function instrumentLog(phase, route, payload, extra = {}) {
+  if (!INSTRUMENT_DRAFT_HTTP) {
+    return;
+  }
+  const row = {
+    phase,
+    method: 'POST',
+    route,
+    payload,
+    ...extra,
+    currentDraft,
+    latestSubmittedDraft,
+    publishedDraft,
+  };
+  console.log(`[instrument] ${instrumentTimestamp()} ${JSON.stringify(row)}`);
+}
 
 // ---------------------------------------------------------------------------
 // Routes
@@ -39,24 +79,42 @@ const SAVE_COMMIT_DELAY_MS = parseInt(process.env.SAVE_COMMIT_DELAY_MS || '200',
 // until SAVE_COMMIT_DELAY_MS milliseconds after the request arrives.
 app.post('/draft', (req, res) => {
   const { content } = req.body;
+
   if (typeof content !== 'string') {
+    instrumentLog('ENTRY', '/draft', req.body, {
+      commitDelayMs: SAVE_COMMIT_DELAY_MS,
+    });
+    instrumentLog('EXIT', '/draft', req.body, {
+      httpStatus: 400,
+      error: 'content must be a string',
+    });
     return res.status(400).json({ error: 'content must be a string' });
   }
+
+  // Latest client save intent (visible to /publish immediately; commit still delayed below).
+  latestSubmittedDraft = content;
+
+  instrumentLog('ENTRY', '/draft', req.body, {
+    commitDelayMs: SAVE_COMMIT_DELAY_MS,
+  });
 
   // Simulate write latency.
   setTimeout(() => {
     currentDraft = content;
+    instrumentLog('EXIT', '/draft', { content }, {
+      responseBody: { ok: true, saved: content },
+    });
     res.json({ ok: true, saved: content });
   }, SAVE_COMMIT_DELAY_MS);
 });
 
-// POST /publish — mark the most recent saved draft as live.
-//
-// THE BUG: this reads currentDraft *immediately*. If a /draft request is
-// in flight (its timeout hasn't fired), publishedDraft will be set to the
-// older saved value, not the in-flight one.
+// POST /publish — mark the most recent save intent as live (see latestSubmittedDraft).
 app.post('/publish', (req, res) => {
-  publishedDraft = currentDraft;
+  instrumentLog('ENTRY', '/publish', req.body, {});
+  publishedDraft = latestSubmittedDraft;
+  instrumentLog('EXIT', '/publish', req.body, {
+    responseBody: { ok: true, published: publishedDraft },
+  });
   res.json({ ok: true, published: publishedDraft });
 });
 
@@ -73,6 +131,7 @@ app.get('/current', (req, res) => {
 // Reset endpoint for tests.
 app.post('/reset', (req, res) => {
   currentDraft = '';
+  latestSubmittedDraft = '';
   publishedDraft = '';
   res.json({ ok: true });
 });
@@ -86,6 +145,9 @@ if (require.main === module) {
   app.listen(PORT, () => {
     console.log(`Draft editor running on http://localhost:${PORT}`);
     console.log(`SAVE_COMMIT_DELAY_MS = ${SAVE_COMMIT_DELAY_MS}`);
+    if (INSTRUMENT_DRAFT_HTTP) {
+      console.log('INSTRUMENT_DRAFT_HTTP — ENTRY/EXIT logs enabled for /draft and /publish');
+    }
   });
 }
 

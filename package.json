@@ -5,7 +5,9 @@
   "main": "app/server.js",
   "scripts": {
     "start": "node app/server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "harness": "node harness/race-harness.js",
+    "trace": "node harness/capture-trace.js"
   },
   "dependencies": {
     "express": "^4.21.0"
